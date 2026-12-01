@@ -19,11 +19,18 @@ struct BudsMenuApp: App {
 /// floating somewhere on screen. An NSPopover is always attached to the status button and
 /// re-anchors itself on every resize.
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let buds = Buds()
+    private lazy var buds = Buds()
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // `BudsMenu --screenshot <dir>` renders README images with sample data and exits,
+        // without touching Bluetooth.
+        if let i = CommandLine.arguments.firstIndex(of: "--screenshot") {
+            let dir = CommandLine.arguments.indices.contains(i + 1) ? CommandLine.arguments[i + 1] : "."
+            Screenshot.renderAll(to: dir)
+            exit(0)
+        }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
             button.target = self
@@ -69,7 +76,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button.appearsDisabled = !buds.isLinkUp
 
         if buds.isLinkUp, let pct = buds.summaryBattery {
-            button.title = " \(pct)%"
+            // Pad to three digits with figure spaces (digit-width) so "90%" and "100%" take
+            // the same room and the popover anchor never shifts.
+            let digits = String(pct)
+            let pad = String(repeating: "\u{2007}", count: max(0, 3 - digits.count))
+            button.title = " \(pad)\(digits)%"
             button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         } else {
             button.title = ""

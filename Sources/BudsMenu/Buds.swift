@@ -69,6 +69,32 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
     /// When the current channel open started, for the watchdog in `tick()`.
     @ObservationIgnored private var openStartedAt = Date.distantPast
 
+    /// Sample state for README screenshots; no Bluetooth is touched.
+    init(sample connected: Bool) {
+        super.init()
+        name = "realme Buds Air7"
+        isPaired = true
+        guard connected else { return }
+        isLinkUp = true; isReady = true
+        battery = [.left: 90, .right: 90, .enclosure: 60]
+        charging = [.enclosure]
+        placement = [.left: .inEar, .right: .inEar]
+        noiseMode = .anc; ancLevel = .smart; smartEffectiveLevel = .moderate
+        eq = .clearBass
+        features = [.gameMode: false, .spatialAudio: true, .inEarDetection: true, .dualConnection: true]
+        touch = [
+            TouchRule(side: 1, type: 1, gesture: 2, action: 1), TouchRule(side: 2, type: 1, gesture: 2, action: 1),
+            TouchRule(side: 1, type: 1, gesture: 3, action: 6), TouchRule(side: 2, type: 1, gesture: 3, action: 6),
+            TouchRule(side: 1, type: 1, gesture: 4, action: 8), TouchRule(side: 2, type: 1, gesture: 4, action: 8),
+        ]
+        firmware = "1.1.0.66"
+        codec = "AAC"
+        linkedDevices = [
+            LinkedDevice(address: [1, 2, 3, 4, 5, 6], name: "MacBook Pro", state: 2, flags: 1),
+            LinkedDevice(address: [6, 5, 4, 3, 2, 1], name: "iPhone", state: 2, flags: 0),
+        ]
+    }
+
     override init() {
         super.init()
         connectNote = IOBluetoothDevice.register(

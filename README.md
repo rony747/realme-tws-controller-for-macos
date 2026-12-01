@@ -4,6 +4,16 @@ A native macOS menu bar app for realme earbuds (developed and tested on **realme
 The realme Link app doesn't run on the Mac, and macOS treats the buds as a plain headset.
 This app talks to the earbuds' own control protocol (OPOv1, over a classic Bluetooth RFCOMM channel).
 
+<p align="center">
+  <img src="docs/panel.png" width="560" alt="Buds Menu panel with battery, noise control, sound effects and feature switches">
+</p>
+
+<p align="center">
+  <img src="docs/panel-touch.png" width="420" alt="Touch controls expanded">
+  &nbsp;
+  <img src="docs/panel-disconnected.png" width="260" alt="Compact panel shown while the earbuds are disconnected">
+</p>
+
 ## Features
 
 - Battery for left / right / case, with charging and in-ear status
@@ -28,6 +38,11 @@ allow Bluetooth access. Only one app can hold the earbuds' control channel at a 
 other earbud controllers while using it.
 
 Debug: launch with `BUDSMENU_TRACE=1` to log every frame to stderr.
+
+Screenshots: `"./Buds Menu.app/Contents/MacOS/BudsMenu" --screenshot docs` renders the README
+images offscreen with sample data (no Bluetooth needed). Because the app is sandboxed, the files
+are written to `~/Library/Containers/local.rony747.budsmenu/Data/tmp/screenshots`; copy them
+into `docs/`.
 
 ## Protocol notes
 
