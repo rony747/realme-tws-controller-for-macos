@@ -9,8 +9,8 @@
     <key>CFBundleExecutable</key><string>BudsMenu</string>
     <key>CFBundleIdentifier</key><string>local.rony747.budsmenu</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0.1</string>
-    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>1.0.2</string>
+    <key>CFBundleVersion</key><string>3</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><true/>
     <key>NSBluetoothAlwaysUsageDescription</key><string>Buds Menu talks to your realme earbuds over Bluetooth to show battery and change noise control, sound effects and touch controls.</string>
