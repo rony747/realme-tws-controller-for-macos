@@ -66,6 +66,8 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
     @ObservationIgnored private var lastFrameAt = Date.distantPast
     /// Sticky user intent: after "Disconnect" we don't auto-reattach until "Connect".
     @ObservationIgnored private var userDisconnected = false
+    /// When the current channel open started, for the watchdog in `tick()`.
+    @ObservationIgnored private var openStartedAt = Date.distantPast
 
     override init() {
         super.init()
@@ -107,6 +109,27 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
         }
         isPaired = device != nil
         if let n = device?.name, !n.isEmpty { name = n }
+
+        // Watchdog. Right after the buds connect they are still booting: the channel open
+        // may never complete, or the hello may be ignored. Without this the app waited
+        // forever on "Opening control channel…".
+        if channel != nil || isOpening {
+            let deviceUp = device?.isConnected() ?? false
+            if !isReady, Date().timeIntervalSince(openStartedAt) > 8 {
+                if trace { log("watchdog: channel not ready after 8s, retrying") }
+                closeControlChannel()
+            } else if !deviceUp, Date().timeIntervalSince(lastFrameAt) > 45 {
+                // The link went away without a disconnect notification, and pings went
+                // unanswered. (`isConnected()` alone lags and under-reports, so it is never
+                // trusted on its own to tear down a channel.)
+                if trace { log("watchdog: link gone, closing channel") }
+                closeControlChannel()
+            } else if !deviceUp, isReady, Date().timeIntervalSince(lastFrameAt) > 20 {
+                enqueue(OPO.get(.battery))   // ping: any answer keeps the channel
+            } else if !isReady, !isOpening, channel != nil {
+                enqueue(OPO.get(.hello))   // the first hello may have been dropped
+            }
+        }
 
         let streamLive = Date().timeIntervalSince(lastFrameAt) < 20
         let up = (device?.isConnected() ?? false) || channel != nil || streamLive
@@ -195,6 +218,7 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private func openControlChannel() {
         guard channel == nil, !isOpening, let device else { return }
         isOpening = true
+        openStartedAt = Date()
         DispatchQueue.global(qos: .userInitiated).async {
             // The channel open never completes unless SDP has run in this process.
             device.performSDPQuery(nil)
@@ -398,6 +422,10 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private func handle(_ f: Frame) {
         if trace { log("RX cmd=\(String(format: "%02x", f.cmd)) type=\(String(format: "%02x", f.type)) [\(OPO.hex(f.payload))]") }
         replyArrived(f)
+        // Any answer means the channel is working, even if the hello reply was lost.
+        if !isReady, f.type == MessageType.reply.rawValue || f.type == MessageType.notification.rawValue {
+            isReady = true
+        }
 
         switch (f.type, f.cmd) {
         case (MessageType.reply.rawValue, Getter.hello.rawValue):

@@ -3,6 +3,7 @@ import AppKit
 import ServiceManagement
 
 private let panelWidth: CGFloat = 640
+private let compactWidth: CGFloat = 300
 private let columnSpacing: CGFloat = 14
 
 struct PanelView: View {
@@ -17,6 +18,15 @@ struct PanelView: View {
     }
 
     var body: some View {
+        if buds.isReady {
+            fullPanel
+        } else {
+            compactPanel
+        }
+    }
+
+    /// Everything, shown once the control channel is up.
+    private var fullPanel: some View {
         VStack(spacing: 0) {
             header
                 .padding(.horizontal, 18)
@@ -40,6 +50,40 @@ struct PanelView: View {
                 .padding(.vertical, 10)
         }
         .frame(width: panelWidth)
+    }
+
+    /// Small panel while the buds are disconnected or still connecting.
+    private var compactPanel: some View {
+        VStack(spacing: 0) {
+            header
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+
+            Divider().opacity(0.5)
+
+            Group {
+                if buds.isLinkUp {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(buds.status ?? "Opening control channel…")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 70)
+                } else {
+                    disconnectedNote
+                }
+            }
+            .padding(16)
+
+            Divider().opacity(0.5)
+
+            compactFooter
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+        }
+        .frame(width: compactWidth)
     }
 
     // MARK: - Content
@@ -149,23 +193,36 @@ struct PanelView: View {
     }
 
     private var disconnectedNote: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             Image(systemName: "earbuds.case")
-                .font(.system(size: 40, weight: .light))
+                .font(.system(size: 30, weight: .light))
                 .foregroundStyle(.secondary)
             Text(buds.isPaired
                  ? "Take the buds out of the case, then connect."
                  : "Pair your realme earbuds in System Settings › Bluetooth first.")
+                .font(.callout)
+                .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if buds.isPaired {
-                Button("Connect") { buds.connect() }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(buds.isBusy)
+                Button {
+                    buds.connect()
+                } label: {
+                    HStack(spacing: 6) {
+                        if buds.isBusy { ProgressView().controlSize(.small) }
+                        Text(buds.isBusy ? "Connecting…" : "Connect")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(buds.isBusy)
             }
-            if let s = buds.status { Text(s).font(.caption).foregroundStyle(.orange) }
+            if let s = buds.status, !buds.isBusy {
+                Text(s).font(.caption).foregroundStyle(.orange).multilineTextAlignment(.center)
+            }
         }
-        .frame(maxWidth: .infinity, minHeight: 180)
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Battery
@@ -481,21 +538,36 @@ struct PanelView: View {
 
     // MARK: - Footer
 
+    private var compactFooter: some View {
+        HStack {
+            loginToggle
+            Spacer()
+            Button("Quit") { NSApp.terminate(nil) }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .keyboardShortcut("q")
+        }
+    }
+
+    private var loginToggle: some View {
+        Toggle("Open at login", isOn: Binding(
+            get: { openAtLogin },
+            set: { on in
+                do {
+                    if on { try SMAppService.mainApp.register() }
+                    else { try SMAppService.mainApp.unregister() }
+                } catch {}
+                openAtLogin = SMAppService.mainApp.status == .enabled
+            }))
+            .toggleStyle(.checkbox)
+            .font(.caption)
+    }
+
     private var footer: some View {
         HStack {
             Text("Buds Menu").font(.caption).foregroundStyle(.tertiary)
             Spacer()
-            Toggle("Open at login", isOn: Binding(
-                get: { openAtLogin },
-                set: { on in
-                    do {
-                        if on { try SMAppService.mainApp.register() }
-                        else { try SMAppService.mainApp.unregister() }
-                    } catch {}
-                    openAtLogin = SMAppService.mainApp.status == .enabled
-                }))
-                .toggleStyle(.checkbox)
-                .font(.caption)
+            loginToggle
                 .padding(.trailing, 8)
             Button("Quit") { NSApp.terminate(nil) }
                 .buttonStyle(.borderless)
