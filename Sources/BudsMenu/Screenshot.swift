@@ -18,9 +18,6 @@ enum Screenshot {
         UserDefaults.standard.set(false, forKey: "expanded.devices")
         UserDefaults.standard.set(false, forKey: "expanded.more")
         render(PanelView(buds: Buds(sample: true)), to: "\(dir)/panel.png")
-        UserDefaults.standard.set(true, forKey: "expanded.touch")
-        render(PanelView(buds: Buds(sample: true)), to: "\(dir)/panel-touch.png")
-        UserDefaults.standard.set(false, forKey: "expanded.touch")
         render(PanelView(buds: Buds(sample: false)), to: "\(dir)/panel-disconnected.png")
     }
 

@@ -9,9 +9,7 @@ This app talks to the earbuds' own control protocol (OPOv1, over a classic Bluet
 </p>
 
 <p align="center">
-  <img src="docs/panel-touch.png" width="420" alt="Touch controls expanded">
-  &nbsp;
-  <img src="docs/panel-disconnected.png" width="260" alt="Compact panel shown while the earbuds are disconnected">
+  <img src="docs/panel-disconnected.png" width="300" alt="Compact panel shown while the earbuds are disconnected">
 </p>
 
 ## Features
