@@ -68,6 +68,23 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
     @ObservationIgnored private var userDisconnected = false
     /// When the current channel open started, for the watchdog in `tick()`.
     @ObservationIgnored private var openStartedAt = Date.distantPast
+    /// Don't reopen before this: an RFCOMM close needs a moment to finish on the air,
+    /// and reopening at once tends to hang the same way the last attempt did.
+    @ObservationIgnored private var reopenNotBefore = Date.distantPast
+    /// Bumped on every close, so a late SDP callback from an abandoned attempt is ignored.
+    @ObservationIgnored private var openGeneration = 0
+    /// Device address whose SDP query has completed in this process.
+    @ObservationIgnored private var sdpDoneFor: String?
+    /// Consecutive attempts that never became ready; drives the backoff.
+    @ObservationIgnored private var failedOpens = 0
+
+    /// Exponential backoff for reopen attempts: 2, 4, 8, 16, 32, then every 60 s.
+    private func nextBackoff() -> TimeInterval {
+        failedOpens += 1
+        let delay = min(pow(2, Double(failedOpens)), 60)
+        if trace { log("backoff: retry in \(Int(delay))s (attempt \(failedOpens))") }
+        return delay
+    }
 
     /// Sample state for README screenshots; no Bluetooth is touched.
     init(sample connected: Bool) {
@@ -143,7 +160,9 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
             let deviceUp = device?.isConnected() ?? false
             if !isReady, Date().timeIntervalSince(openStartedAt) > 8 {
                 if trace { log("watchdog: channel not ready after 8s, retrying") }
-                closeControlChannel()
+                // A stuck attempt may come from stale SDP state: query afresh once.
+                if failedOpens == 1 { sdpDoneFor = nil }
+                closeControlChannel(cooldown: nextBackoff())
             } else if !deviceUp, Date().timeIntervalSince(lastFrameAt) > 45 {
                 // The link went away without a disconnect notification, and pings went
                 // unanswered. (`isConnected()` alone lags and under-reports, so it is never
@@ -156,6 +175,10 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
                 enqueue(OPO.get(.hello))   // the first hello may have been dropped
             }
         }
+
+        // Only forgive past failures once the channel has stayed up for a minute, so a
+        // channel that opens and then gets dropped again keeps backing off.
+        if isReady, failedOpens > 0, Date().timeIntervalSince(openStartedAt) > 60 { failedOpens = 0 }
 
         let streamLive = Date().timeIntervalSince(lastFrameAt) < 20
         let up = (device?.isConnected() ?? false) || channel != nil || streamLive
@@ -179,6 +202,8 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
         guard matches else { return }
         device = connected
         userDisconnected = false
+        failedOpens = 0
+        reopenNotBefore = .distantPast
         disconnectNote?.unregister()
         disconnectNote = nil
         // Give the audio profiles a moment before opening our channel.
@@ -199,6 +224,8 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
         if device == nil { device = Self.findDevice() }
         guard let device else { status = "No paired realme earbuds found"; return }
         userDisconnected = false
+        failedOpens = 0
+        reopenNotBefore = .distantPast
         isBusy = true
         status = "Connecting…"
         DispatchQueue.global(qos: .userInitiated).async {
@@ -242,40 +269,57 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
     // MARK: - Control channel
 
     private func openControlChannel() {
-        guard channel == nil, !isOpening, let device else { return }
+        guard channel == nil, !isOpening, let device, Date() >= reopenNotBefore else { return }
         isOpening = true
         openStartedAt = Date()
-        DispatchQueue.global(qos: .userInitiated).async {
-            // The channel open never completes unless SDP has run in this process.
-            device.performSDPQuery(nil)
-            let uuid = IOBluetoothSDPUUID(bytes: Self.controlServiceUUID, length: 16)
-            var record: IOBluetoothSDPServiceRecord?
-            for _ in 0..<60 {
-                record = device.getServiceRecord(for: uuid)
-                if record != nil { break }
-                Thread.sleep(forTimeInterval: 0.05)
-            }
-            var channelID: BluetoothRFCOMMChannelID = 0
-            let ok = record?.getRFCOMMChannelID(&channelID) == kIOReturnSuccess
-            DispatchQueue.main.async {
-                guard ok else {
-                    self.isOpening = false
-                    self.status = "These earbuds don't expose the control service"
-                    return
-                }
-                var opened: IOBluetoothRFCOMMChannel?
-                let result = device.openRFCOMMChannelAsync(&opened, withChannelID: channelID, delegate: self)
-                if result == kIOReturnSuccess {
-                    self.channel = opened
-                } else {
-                    self.isOpening = false
-                    self.status = "Control channel busy — quit other earbud apps"
-                }
-            }
+        // The channel open never completes unless SDP has run in this process, and it
+        // can stall if it races the query, so wait for the query to finish first.
+        if sdpDoneFor != device.addressString, device.performSDPQuery(self) == kIOReturnSuccess {
+            if trace { log("SDP query started") }
+            return   // continues in sdpQueryComplete
+        }
+        openRFCOMM(on: device)
+    }
+
+    @objc func sdpQueryComplete(_ queried: IOBluetoothDevice!, status: IOReturn) {
+        if trace { log("SDP query complete: \(status)") }
+        guard let device, queried?.addressString == device.addressString else { return }
+        if status == kIOReturnSuccess { sdpDoneFor = device.addressString }
+        // Only continue if this is still the attempt that asked (not closed meanwhile).
+        guard isOpening, channel == nil else { return }
+        openRFCOMM(on: device)
+    }
+
+    private func openRFCOMM(on device: IOBluetoothDevice) {
+        let generation = openGeneration
+        let uuid = IOBluetoothSDPUUID(bytes: Self.controlServiceUUID, length: 16)
+        var channelID: BluetoothRFCOMMChannelID = 0
+        guard device.getServiceRecord(for: uuid)?.getRFCOMMChannelID(&channelID) == kIOReturnSuccess else {
+            isOpening = false
+            reopenNotBefore = Date().addingTimeInterval(3)
+            status = "These earbuds don't expose the control service"
+            return
+        }
+        var opened: IOBluetoothRFCOMMChannel?
+        let result = device.openRFCOMMChannelAsync(&opened, withChannelID: channelID, delegate: self)
+        if trace { log("RFCOMM open on \(channelID) → \(result)") }
+        guard generation == openGeneration else {
+            // Closed while opening (only possible if the delegate fired synchronously).
+            opened?.setDelegate(nil); opened?.close(); return
+        }
+        if result == kIOReturnSuccess {
+            channel = opened
+        } else {
+            opened?.setDelegate(nil); opened?.close()
+            isOpening = false
+            reopenNotBefore = Date().addingTimeInterval(nextBackoff())
+            status = "Control channel busy — quit other earbud apps"
         }
     }
 
-    private func closeControlChannel() {
+    private func closeControlChannel(cooldown: TimeInterval = 1.5) {
+        openGeneration += 1
+        reopenNotBefore = Date().addingTimeInterval(cooldown)
         channel?.setDelegate(nil)
         channel?.close()
         channel = nil
@@ -288,13 +332,18 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
     }
 
     func rfcommChannelOpenComplete(_ ch: IOBluetoothRFCOMMChannel!, status error: IOReturn) {
+        if trace { log("RFCOMM open complete: \(error)") }
+        // Ignore callbacks from a channel we already abandoned.
+        guard ch === channel || (channel == nil && isOpening) else { return }
+        if channel == nil { channel = ch }
         isOpening = false
         guard error == kIOReturnSuccess else {
-            channel = nil
+            closeControlChannel(cooldown: nextBackoff())
             status = "Control channel busy — quit other earbud apps"
             return
         }
         status = nil
+        openStartedAt = Date()   // give the handshake its own 8s from here
         lastFrameAt = Date()
         enqueue(OPO.get(.hello))
         // Ask for every push family the app understands.
@@ -320,7 +369,7 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
     }
 
     func rfcommChannelData(_ ch: IOBluetoothRFCOMMChannel!, data ptr: UnsafeMutableRawPointer!, length n: Int) {
-        guard let ptr, n > 0 else { return }
+        guard let ptr, n > 0, ch === channel else { return }
         rx += Array(UnsafeBufferPointer(start: ptr.assumingMemoryBound(to: UInt8.self), count: n))
         // A misbehaving peer must not grow memory without bound.
         if rx.count > 64 * 1024 { rx.removeAll() }
@@ -330,6 +379,17 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
     }
 
     func rfcommChannelClosed(_ ch: IOBluetoothRFCOMMChannel!) {
+        guard ch === channel else { return }
+        if trace { log("RFCOMM closed by peer") }
+        openGeneration += 1
+        // With two hosts connected the buds (or the phone's app) may take the control
+        // channel back. Reopening right away fights over it and can make the buds drop a
+        // link, so back off unless the channel had been stable for a while.
+        let stable = isReady && Date().timeIntervalSince(openStartedAt) > 60
+        if stable { failedOpens = 0 }
+        reopenNotBefore = Date().addingTimeInterval(stable ? 3 : nextBackoff())
+        awaitTimer?.invalidate()
+        rx.removeAll()
         channel = nil
         isOpening = false
         isReady = false
@@ -452,6 +512,7 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
         if !isReady, f.type == MessageType.reply.rawValue || f.type == MessageType.notification.rawValue {
             isReady = true
         }
+        if isReady { status = nil }
 
         switch (f.type, f.cmd) {
         case (MessageType.reply.rawValue, Getter.hello.rawValue):

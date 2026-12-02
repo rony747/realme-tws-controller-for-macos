@@ -74,17 +74,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         image?.isTemplate = true
         button.image = image
         button.appearsDisabled = !buds.isLinkUp
+        button.title = ""   // icon only; the battery is in the tooltip and the panel
 
         if buds.isLinkUp, let pct = buds.summaryBattery {
-            // Pad to three digits with figure spaces (digit-width) so "90%" and "100%" take
-            // the same room and the popover anchor never shifts.
-            let digits = String(pct)
-            let pad = String(repeating: "\u{2007}", count: max(0, 3 - digits.count))
-            button.title = " \(pad)\(digits)%"
-            button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            button.toolTip = "\(buds.name) — \(pct)%"
         } else {
-            button.title = ""
+            button.toolTip = buds.isLinkUp ? buds.name : "\(buds.name) — disconnected"
         }
-        button.toolTip = buds.isLinkUp ? buds.name : "\(buds.name) — disconnected"
     }
 }
